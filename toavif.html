@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AVIF Bildkonverterare</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --primary: #3b82f6;
+    --primary-hover: #2563eb;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --success: #10b981;
+    --border: #334155;
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { background: var(--bg); color: var(--text); margin: 0; padding: 2rem; display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+  .container { width: 100%; max-width: 800px; }
+  h1 { text-align: center; margin-bottom: 0.5rem; font-size: 1.8rem; }
+  p.subtitle { text-align: center; color: var(--muted); margin-top: 0; margin-bottom: 2rem; }
+  .dropzone {
+    border: 2px dashed var(--border);
+    background: var(--surface);
+    border-radius: 12px;
+    padding: 3rem 2rem;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  .dropzone:hover, .dropzone.dragover { border-color: var(--primary); background: #263349; }
+  .dropzone p { margin: 0; font-size: 1.1rem; }
+  .dropzone span { display: block; color: var(--muted); font-size: 0.9rem; margin-top: 0.5rem; }
+  input[type="file"] { display: none; }
+  .controls { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; gap: 1rem; flex-wrap: wrap; }
+  .setting { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.9rem; }
+  select { background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 0.4rem 0.6rem; border-radius: 6px; }
+  .btn {
+    background: var(--primary);
+    color: white;
+    border: none;
+    padding: 0.6rem 1.2rem;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.9rem;
+    text-decoration: none;
+    display: inline-block;
+    transition: background 0.2s;
+  }
+  .btn:hover { background: var(--primary-hover); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-secondary { background: var(--surface); border: 1px solid var(--border); }
+  .btn-secondary:hover { background: #2d3b52; }
+  .file-list { margin-top: 2rem; display: flex; flex-direction: column; gap: 0.75rem; }
+  .file-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .file-info { display: flex; align-items: center; gap: 1rem; overflow: hidden; }
+  .thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #000; flex-shrink: 0; }
+  .details { overflow: hidden; }
+  .filename { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stats { font-size: 0.85rem; color: var(--muted); margin-top: 0.25rem; }
+  .savings { color: var(--success); font-weight: 600; }
+  .warning { background: #7f1d1d; color: #fecaca; padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem; display: none; text-align: center; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>AVIF Bildoptimerare</h1>
+  <p class="subtitle">Konvertera och komprimera PNG & JPG till AVIF lokalt i webbläsaren</p>
+
+  <div id="browserWarning" class="warning">
+    Din webbläsare saknar inbyggt stöd för att koda AVIF via Canvas API. Uppdatera webbläsaren eller testa Chrome, Firefox eller Safari.
+  </div>
+
+  <div class="dropzone" id="dropzone">
+    <p>Dra och släpp bilder här, eller klicka för att välja</p>
+    <span>Stöder PNG och JPG/JPEG (flera filer samtidigt)</span>
+    <input type="file" id="fileInput" accept="image/png, image/jpeg" multiple>
+  </div>
+
+  <div class="controls">
+    <div class="setting">
+      <label for="qualitySelect">Optimeringsnivå:</label>
+      <select id="qualitySelect">
+        <option value="0.55" selected>Maximal komprimering (Balanserad kvalitet)</option>
+        <option value="0.72">Hög kvalitet (Webbstandard)</option>
+        <option value="0.40">Extrem komprimering (Minsta filstorlek)</option>
+      </select>
+    </div>
+    <div>
+      <button class="btn btn-secondary" id="clearBtn" style="display:none;">Rensa lista</button>
+      <button class="btn" id="downloadAllBtn" style="display:none;">Ladda ner alla</button>
+    </div>
+  </div>
+
+  <div class="file-list" id="fileList"></div>
+</div>
+
+<script>
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+  const fileList = document.getElementById('fileList');
+  const qualitySelect = document.getElementById('qualitySelect');
+  const downloadAllBtn = document.getElementById('downloadAllBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const browserWarning = document.getElementById('browserWarning');
+
+  let convertedFiles = [];
+  const MAX_DIMENSION = 2560;
+
+  function checkAvifSupport() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const dataUrl = canvas.toDataURL('image/avif');
+    if (!dataUrl.startsWith('data:image/avif')) {
+      browserWarning.style.display = 'block';
+    }
+  }
+  checkAvifSupport();
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('dragover');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    handleFiles(e.dataTransfer.files);
+  });
+  fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+
+  clearBtn.addEventListener('click', () => {
+    convertedFiles.forEach(item => URL.revokeObjectURL(item.url));
+    convertedFiles = [];
+    fileList.innerHTML = '';
+    updateButtons();
+  });
+
+  downloadAllBtn.addEventListener('click', () => {
+    convertedFiles.forEach((item, index) => {
+      setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = item.url;
+        a.download = item.name;
+        a.click();
+      }, index * 200);
+    });
+  });
+
+  function updateButtons() {
+    const hasFiles = convertedFiles.length > 0;
+    downloadAllBtn.style.display = hasFiles ? 'inline-block' : 'none';
+    clearBtn.style.display = hasFiles ? 'inline-block' : 'none';
+  }
+
+  function formatBytes(bytes) {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  }
+
+  async function handleFiles(files) {
+    const validFiles = Array.from(files).filter(f => f.type === 'image/png' || f.type === 'image/jpeg');
+    for (const file of validFiles) {
+      await processImage(file);
+    }
+  }
+
+  function processImage(file) {
+    return new Promise((resolve) => {
+      const itemEl = document.createElement('div');
+      itemEl.className = 'file-item';
+      itemEl.innerHTML = `<div class="details"><div class="filename">${file.name}</div><div class="stats">Optimerar...</div></div>`;
+      fileList.prepend(itemEl);
+
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+
+      img.onload = () => {
+        let width = img.width;
+        let height = img.height;
+
+        if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+          if (width > height) {
+            height = Math.round((height * MAX_DIMENSION) / width);
+            width = MAX_DIMENSION;
+          } else {
+            width = Math.round((width * MAX_DIMENSION) / height);
+            height = MAX_DIMENSION;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const quality = parseFloat(qualitySelect.value);
+
+        canvas.toBlob((blob) => {
+          URL.revokeObjectURL(objectUrl);
+
+          if (!blob) {
+            itemEl.innerHTML = `<div class="details"><div class="filename">${file.name}</div><div class="stats" style="color:#f87171;">Misslyckades med AVIF-kodning</div></div>`;
+            resolve();
+            return;
+          }
+
+          const newName = file.name.replace(/\.[^/.]+$/, "") + ".avif";
+          const avifUrl = URL.createObjectURL(blob);
+          const savedPercent = Math.max(0, Math.round((1 - blob.size / file.size) * 100));
+
+          convertedFiles.push({ name: newName, url: avifUrl });
+          updateButtons();
+
+          itemEl.innerHTML = `
+            <div class="file-info">
+              <img src="${avifUrl}" class="thumb" alt="">
+              <div class="details">
+                <div class="filename">${newName}</div>
+                <div class="stats">
+                  ${formatBytes(file.size)} → <strong>${formatBytes(blob.size)}</strong> 
+                  <span class="savings">(-${savedPercent}%)</span>
+                </div>
+              </div>
+            </div>
+            <a href="${avifUrl}" download="${newName}" class="btn">Ladda ner</a>
+          `;
+          resolve();
+        }, 'image/avif', quality);
+      };
+
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        itemEl.remove();
+        resolve();
+      };
+
+      img.src = objectUrl;
+    });
+  }
+</script>
+</body>
+</html>
